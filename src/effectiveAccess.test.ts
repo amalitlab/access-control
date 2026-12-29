@@ -1,6 +1,6 @@
 /**
  * Unit tests for the pure effective-access roll-up (cor:acl:060).
- * The DB-loading half (per-kind grant composition) lives in hadron-server;
+ * The DB-loading half (per-kind grant composition) lives in amalit-server;
  * these tests pin the shared assembly semantics every consumer relies on.
  */
 

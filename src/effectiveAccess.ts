@@ -1,8 +1,8 @@
 /**
- * effectiveAccess — the PURE half of Hadron's "what access does user X have
+ * effectiveAccess — the PURE half of Amalit's "what access does user X have
  * to resource Y?" composition (hadron-server issue #323, spec cor:acl:060).
  *
- * hadron-server composes a subject's grants per resource kind by querying
+ * amalit-server composes a subject's grants per resource kind by querying
  * the grant tables (OrgMember, MemoryMember, MemoryShare, AppMember,
  * AgentSubscription, …) — that DB-loading half stays in the server. What
  * lives here is everything downstream of the loaded rows: the grant/

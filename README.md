@@ -4,7 +4,7 @@ Amalit's authorization core — the pure, isomorphic access-control evaluators
 used by [amalit-server](https://github.com/amalitlab/amalit-server) and
 every Amalit client.
 
-[Amalit](https://hadronmemory.com) (formerly Hadron) is an access-controlled memory platform:
+[Amalit](https://hadronmemory.com) (formerly Hadron; the hadronmemory.com domain is still its home) is an access-controlled memory platform:
 organizations, agents, apps, and end users share the same server, and the
 platform decides who can read and write each piece of memory. This package is
 the decision logic behind that promise, published so anyone can inspect
@@ -168,10 +168,17 @@ and [Authorization reference](https://docs.hadronmemory.com/reference/authorizat
 ## Renamed from `@hadron-memory/access-control`
 
 Versions up to 0.3.0 were published as `@hadron-memory/access-control`; later versions are published under this
-name. To move, replace the dependency, then the import specifier in your code:
+name. To move, replace the dependency (shown with npm; use your package manager's equivalent):
 
 ```sh
-pnpm remove @hadron-memory/access-control && pnpm add @amalit/access-control
+npm uninstall @hadron-memory/access-control && npm install @amalit/access-control
+```
+
+then change the import specifier; the exports are unchanged:
+
+```diff
+- import { evaluatePolicyChain } from '@hadron-memory/access-control';
++ import { evaluatePolicyChain } from '@amalit/access-control';
 ```
 
 ## Development
