@@ -1,5 +1,5 @@
 /**
- * Grant model — the ADDITIVE half of Hadron's action authorization
+ * Grant model — the ADDITIVE half of Amalit's action authorization
  * (design:grant-model; adopting this model is the deliberate reopening of
  * decision D-2026-06-19-001, which had earlier rejected enumerated grants).
  *
@@ -48,8 +48,8 @@ export type OrgRole = 'OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER';
 export type RoleBundleMap = Readonly<Record<OrgRole, readonly string[]>>;
 
 /**
- * Hadron's default role bundles — a FAITHFUL TRANSCRIPTION of the gates
- * hadron-server enforces today, so a server that adopts them changes no
+ * Amalit's default role bundles — a FAITHFUL TRANSCRIPTION of the gates
+ * amalit-server enforces today, so a server that adopts them changes no
  * behavior (P2a of the soft-introduction plan):
  *
  *   - READER      → read org knowledge/group memories (getOrgReadableMemoryIds)
@@ -142,7 +142,7 @@ export interface ActionAuthorizationInput {
   roles: readonly OrgRole[];
   /** Live, in-scope individual grants (liveness/scope filtered by caller). */
   grants?: readonly PrincipalGrantLike[];
-  /** Role→bundle map; defaults to Hadron's DEFAULT_ROLE_BUNDLES. */
+  /** Role→bundle map; defaults to Amalit's DEFAULT_ROLE_BUNDLES. */
   bundles?: RoleBundleMap;
   /**
    * The ceiling chain (org ∧ user ∧ app ∧ run policy links), exactly as

@@ -1,8 +1,8 @@
 /**
- * @hadron-memory/access-control — Hadron's authorization core.
+ * @amalit/access-control — Amalit's authorization core.
  *
  * Pure, isomorphic decision logic over caller-supplied inputs: no database,
- * no Node built-ins, no I/O. hadron-server wires these evaluators to its
+ * no Node built-ins, no I/O. amalit-server wires these evaluators to its
  * Prisma-backed loaders and is ALWAYS the enforcement authority; every other
  * consumer (portal, CLI, clients) uses them to PREDICT the server's decision
  * for UX (cor:acl:040:03 — an upstream allow is a floor, never final).
