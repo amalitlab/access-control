@@ -1,13 +1,10 @@
 # @amalit/access-control
 
-Hadron's authorization core — the pure, isomorphic access-control evaluators
+Amalit's authorization core — the pure, isomorphic access-control evaluators
 used by [amalit-server](https://github.com/amalitlab/amalit-server) and
-every Hadron client.
+every Amalit client.
 
-Formerly published as `@hadron-memory/access-control` (0.1.0 to 0.3.0); 0.4.0 is the first
-release under `@amalit/access-control`.
-
-[Hadron](https://hadronmemory.com) is an access-controlled memory platform:
+[Amalit](https://hadronmemory.com) (formerly Hadron) is an access-controlled memory platform:
 organizations, agents, apps, and end users share the same server, and the
 platform decides who can read and write each piece of memory. This package is
 the decision logic behind that promise, published so anyone can inspect
@@ -19,7 +16,7 @@ exactly how it works.
   claim. This one is public: you can read exactly how strict ownership,
   the delegation ceiling, and grant composition are enforced, and verify
   there is no quiet bypass.
-- **One evaluator, everywhere.** hadron-server, the portal, the CLI, and
+- **One evaluator, everywhere.** amalit-server, the portal, the CLI, and
   API clients all derive access decisions from this same code, so a
   permission preview in a UI and the server's enforcement can't drift
   apart.
@@ -31,7 +28,7 @@ exactly how it works.
 
 ## The one rule to remember
 
-**hadron-server is always the enforcement authority.** Clients use these
+**amalit-server is always the enforcement authority.** Clients use these
 evaluators to *predict* the server's decision — to grey out a button or
 explain a denial — never to enforce. The server re-runs the authoritative
 check on every request, so a stale client can at most mispredict a control's
@@ -95,7 +92,7 @@ evaluatePolicyChain('memory.write', [org, app]); // false — the app layer narr
 ### Grant model — roles as bundles, grants as exceptions
 
 The additive axis of action authorization. A **role** is a named bundle of
-actions (`DEFAULT_ROLE_BUNDLES` transcribes exactly what hadron-server's
+actions (`DEFAULT_ROLE_BUNDLES` transcribes exactly what amalit-server's
 role gates enforce); an **individual grant** hands one principal extra
 actions without changing their role. The effective set is the union of
 both — and the ceiling chain above can only ever subtract from it:
@@ -136,7 +133,7 @@ compose around this call on the server.
 memory read/write: system / app / knowledge / personal / group / private,
 including the strict single-owner rule for personal and private memory and
 the agent-on-behalf-of trust boundary. It is a pure function over an
-injected `AuthDeps` interface — hadron-server wires it to Prisma; tests wire
+injected `AuthDeps` interface — amalit-server wires it to Prisma; tests wire
 it to in-memory fakes.
 
 ```ts
@@ -148,7 +145,7 @@ const result = await resolveMemoryAuthorization(deps, memory, ctx, 'write');
 
 ### Effective-access roll-up (`cor:acl:060`)
 
-The pure assembly half of Hadron's `effectiveAccess` audit surface: given
+The pure assembly half of Amalit's `effectiveAccess` audit surface: given
 the grants a subject holds on a resource, roll them up into
 `{ canRead, canWrite, canManage, canDelete, role, grants }` with a stable
 strongest-first ordering.
@@ -160,13 +157,22 @@ grant-shaped rows (subscriptions, org grants).
 
 ## Specification
 
-The behavior of this package is specified in Hadron's platform-spec corpus
+The behavior of this package is specified in Amalit's platform-spec corpus
 under the `cor:acl` module (access control), notably `cor:acl:040` (action
 authorization and the delegation ceiling), `cor:acl:010` (per-class memory
 access and strict ownership), and `cor:acl:060` (the effective-access
-audit). See the [Hadron docs](https://docs.hadronmemory.com/) —
+audit). See the [Amalit docs](https://docs.hadronmemory.com/) —
 [Authorization (explanation)](https://docs.hadronmemory.com/explanation/authorization/)
 and [Authorization reference](https://docs.hadronmemory.com/reference/authorization/).
+
+## Renamed from `@hadron-memory/access-control`
+
+Versions up to 0.3.0 were published as `@hadron-memory/access-control`; later versions are published under this
+name. To move, replace the dependency, then the import specifier in your code:
+
+```sh
+pnpm remove @hadron-memory/access-control && pnpm add @amalit/access-control
+```
 
 ## Development
 
@@ -179,4 +185,4 @@ pnpm build
 
 ## License
 
-[MIT](LICENSE) © Hadron Memory
+[MIT](LICENSE) © Baragaun, Inc.

@@ -1,9 +1,9 @@
 {
   "name": "@amalit/access-control",
   "version": "0.4.0",
-  "description": "Hadron's authorization core — the pure, isomorphic access-control evaluators used by hadron-server and every Hadron client. The server is always the enforcement authority; clients use this to predict its decisions.",
+  "description": "Amalit's authorization core — the pure, isomorphic access-control evaluators used by amalit-server and every Amalit client. The server is always the enforcement authority; clients use this to predict its decisions.",
   "license": "MIT",
-  "author": "Hadron Memory",
+  "author": "Baragaun, Inc.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/amalitlab/access-control.git"
@@ -13,7 +13,7 @@
     "url": "https://github.com/amalitlab/access-control/issues"
   },
   "keywords": [
-    "hadron",
+    "amalit",
     "authorization",
     "access-control",
     "policy",
