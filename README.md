@@ -1,8 +1,11 @@
-# @hadron-memory/access-control
+# @amalit/access-control
 
 Hadron's authorization core — the pure, isomorphic access-control evaluators
-used by [hadron-server](https://github.com/hadron-memory/hadron-server) and
+used by [amalit-server](https://github.com/amalitlab/amalit-server) and
 every Hadron client.
+
+Formerly published as `@hadron-memory/access-control` (0.1.0 to 0.3.0); 0.4.0 is the first
+release under `@amalit/access-control`.
 
 [Hadron](https://hadronmemory.com) is an access-controlled memory platform:
 organizations, agents, apps, and end users share the same server, and the
@@ -34,10 +37,36 @@ explain a denial — never to enforce. The server re-runs the authoritative
 check on every request, so a stale client can at most mispredict a control's
 availability; it can never grant access the server would refuse.
 
+## 0.4.0
+
+**Widens access.** An Agent acting for the owner of a `personal` or `private`
+memory is now licensed by the owner's subscription to the *calling* Agent. Any
+licensed Agent installed in the memory's App reaches it, including memories
+another Agent created. Before, only the creating Agent did.
+
+A share holder calling through an Agent, on a shared `personal` memory that has
+an App, is now licensed by the holder's active subscription to the *calling*
+Agent. The call's App must be the memory's App and the Agent must be installed
+there. This admits a second installed Agent, and **narrows** access that worked
+before:
+
+- A holder subscribed only to the creating Agent is refused when another Agent
+  is calling.
+- A call from another App or from none, or through an Agent not installed in the
+  memory's App, is refused even with the creating Agent's subscription.
+
+With no calling Agent, or on a memory with no App, sharing is unchanged.
+
+**Callers must take `callingAgentId` and `callingAppId` from the authenticated
+session, never from request input.** The predicate trusts both, and leaving out
+`callingAgentId` selects the no-Agent rule.
+
+Release this with the server change that consumes it.
+
 ## Install
 
 ```sh
-npm install @hadron-memory/access-control
+npm install @amalit/access-control
 ```
 
 ## What's inside
@@ -51,7 +80,7 @@ layer must allow — so authority only ever narrows down the ownership chain
 owner.
 
 ```ts
-import { evaluatePolicyChain, parsePolicyLink } from '@hadron-memory/access-control';
+import { evaluatePolicyChain, parsePolicyLink } from '@amalit/access-control';
 
 const org = parsePolicyLink({ allow: ['memory.*', 'run.execute'] });
 const app = parsePolicyLink({ allow: ['memory.read'] });
@@ -72,7 +101,7 @@ actions without changing their role. The effective set is the union of
 both — and the ceiling chain above can only ever subtract from it:
 
 ```ts
-import { evaluateActionAuthorization } from '@hadron-memory/access-control';
+import { evaluateActionAuthorization } from '@amalit/access-control';
 
 // A contributor cannot clone a memory…
 evaluateActionAuthorization({ action: 'memory.clone', roles: ['CONTRIBUTOR'] });
@@ -111,7 +140,7 @@ injected `AuthDeps` interface — hadron-server wires it to Prisma; tests wire
 it to in-memory fakes.
 
 ```ts
-import { resolveMemoryAuthorization, type AuthDeps } from '@hadron-memory/access-control';
+import { resolveMemoryAuthorization, type AuthDeps } from '@amalit/access-control';
 
 const result = await resolveMemoryAuthorization(deps, memory, ctx, 'write');
 // { allowed: true } | { allowed: false, reason: 'no-share' | ... }

@@ -10,9 +10,9 @@
  *   3. `MemoryMember` — symmetric team membership on `group`-class.
  *
  * Plus the implicit Agent-write rule (FR-034): an Agent installed in
- * an App is authorized to read/write `personal`-class memories scoped
- * to (App, Agent, principal) when the principal is an AppMember of
- * the App.
+ * an App is authorized to read/write its owner's `personal`- and
+ * `private`-class memories of that App when the principal is an AppMember
+ * of the App and holds an active subscription to the calling Agent.
  *
  * Centralizing the decision tree in this module keeps the rules
  * unit-testable in isolation and prevents resolver drift. New code
@@ -40,6 +40,11 @@ export type Op = 'read' | 'write';
  * through Step 3b's AppMember + AppAgent gates per FR-034. Using
  * `actingForUserId` for owner-bypass would let any Agent claiming
  * `actingForUserId === memory.userId` bypass the trust boundary.
+ *
+ * The context carries no run marker. A headless run never reaches `private`
+ * memory (cor:agt:010:01), and the predicate can only tell that for a run with
+ * no acting user: a caller that names a user for a run must refuse run
+ * principals on `private` itself.
  */
 export type AuthContext = {
   callerUserId: string;
@@ -81,7 +86,8 @@ export type MemoryForAuth = {
   visibility: 'PUBLIC' | 'ORGANIZATION' | 'GROUP' | null;
   userId: string | null;
   appId: string | null;
-  /** Legacy column name from spec 005; semantically the Memory's Agent id. */
+  /** Agent provenance. A call through an Agent is licensed on the calling Agent;
+   * a personal share still asks for this Agent's subscription otherwise (step 3c). */
   userMemoryOfAgentId: string | null;
 };
 
@@ -219,7 +225,8 @@ async function resolvePersonalAccess(
     // 034-memory-class-access: `appId` / `userMemoryOfAgentId` may now be NULL
     // for a free-standing (user-owned, app-less) personal memory — only the
     // owner is required. The agent-on-behalf branch below re-checks that the
-    // app/agent scope is present before granting agent-mediated access.
+    // memory has an App and the call names an Agent before granting
+    // agent-mediated access.
     return { allowed: false, reason: 'invalid-context' };
   }
 
@@ -244,9 +251,17 @@ async function resolvePersonalAccess(
   // All five conditions must hold for the implicit grant:
   //   1. Agent is acting for the Memory's principal.
   //   2. The App in context matches the Memory's scoping App.
-  //   3. The Agent in context matches the Memory's scoping Agent.
+  //   3. The calling Agent is present; provenance is not an identity key.
   //   4. The Agent is installed in the calling App (AppAgent row exists).
   //   5. The principal is an AppMember of the Memory's App (consent).
+  //
+  // Which license: the owner's subscription to the CALLING Agent
+  // (cor:acl:010:02), so every licensed Agent installed in the memory's App
+  // reaches it, not only the one that created it. The cross-user share path
+  // below applies the same calling-Agent rule to a share holder.
+  //
+  // The license is judged before install and membership. The caller here acts
+  // for the owner, so `no-subscription` tells only about the owner's own license.
   //
   // When conditions 1–3 hold but 4 or 5 fails, return `no-share`
   // directly: `effectiveCaller === memory.userId` in this branch, so
@@ -258,16 +273,15 @@ async function resolvePersonalAccess(
     ctx.actingForUserId === memory.userId &&
     ctx.callingAppId !== null &&
     ctx.callingAppId === memory.appId &&
-    ctx.callingAgentId != null &&
-    ctx.callingAgentId === memory.userMemoryOfAgentId
+    ctx.callingAgentId != null
   ) {
     // 034-memory-class-access: the AgentSubscription license check (moved out
     // of the old Step 1) lives here — an Agent acting on the user's behalf
-    // MUST hold the user's active subscription to the scoping Agent.
+    // MUST hold the user's active subscription to the CALLING Agent.
     const [appAgent, appMember, sub] = await Promise.all([
       deps.getAppAgent(ctx.callingAppId, ctx.callingAgentId),
       deps.getAppMember(memory.appId, memory.userId),
-      deps.getAgentSubscription(memory.userId, memory.userMemoryOfAgentId),
+      deps.getAgentSubscription(memory.userId, ctx.callingAgentId),
     ]);
     if (sub === null || !isLifecycleActive(sub)) {
       return { allowed: false, reason: 'no-subscription' };
@@ -280,12 +294,30 @@ async function resolvePersonalAccess(
 
   // 3c. Cross-user (FR-035 path): consult MemoryShare.
   //
-  // License-first for an AGENT-SCOPED personal memory (spec 023 FR-013): a
-  // cross-user grantee still needs an active subscription to the scoping Agent
-  // before the share is honored. 034-memory-class-access only lifted the
-  // license requirement from the DIRECT-OWNER path and from FREE-STANDING
-  // (no-agent) memories — so this check is gated on `userMemoryOfAgentId`.
-  if (memory.userMemoryOfAgentId !== null) {
+  // License first, then the share. Which license depends on the call:
+  //
+  //   - A share holder calling through an Agent, on a memory with an App
+  //     (cor:acl:010:02): the call's App is the memory's App, the calling
+  //     Agent is installed there, and the holder has an active subscription to
+  //     the CALLING Agent. The creating Agent's subscription is not asked.
+  //   - Otherwise (no calling Agent, no App, or the owner reaching this step):
+  //     the subscription to the creating Agent, when the memory has one
+  //     (spec 023 FR-013). A free-standing memory with none needs no license.
+  //
+  // Whether a share holder must also be an AppMember, and what licenses a
+  // holder with no calling Agent, are open; neither is decided here.
+  if (effectiveCaller !== memory.userId && memory.appId !== null && ctx.callingAgentId != null) {
+    const sub = await deps.getAgentSubscription(effectiveCaller, ctx.callingAgentId);
+    if (sub === null || !isLifecycleActive(sub)) {
+      return { allowed: false, reason: 'no-subscription' };
+    }
+    if (
+      ctx.callingAppId !== memory.appId ||
+      (await deps.getAppAgent(memory.appId, ctx.callingAgentId)) === null
+    ) {
+      return { allowed: false, reason: 'no-share' };
+    }
+  } else if (memory.userMemoryOfAgentId !== null) {
     const sub = await deps.getAgentSubscription(effectiveCaller, memory.userMemoryOfAgentId);
     if (sub === null || !isLifecycleActive(sub)) {
       return { allowed: false, reason: 'no-subscription' };
@@ -320,11 +352,10 @@ async function resolveGroupAccess(
 /**
  * `private`-class access: single owner, not shareable.
  *
- * Same (App, Agent, User) scope shape as personal, so the up-front
- * license check in `resolveMemoryAuthorization` covers both. The
- * difference from personal is that `private` has **no MemoryShare
+ * Same owner-delegation scope as personal: the memory's App and its owner.
+ * The difference from personal is that `private` has **no MemoryShare
  * path** — the class is single-owner by design. Owner-bypass and the
- * Agent-on-behalf branch (with the same AppAgent/AppMember revocation
+ * Agent-on-behalf branch (with the same license and AppAgent/AppMember
  * checks as personal) still apply; without the Agent-mediated branch
  * the data would be unreachable from any MCP session.
  *
@@ -349,23 +380,22 @@ async function resolvePrivateAccess(
     return { allowed: true };
   }
   // Agent-mediated: principal must be acting for themselves, the
-  // calling (App, Agent) must match the Memory's scoping (App, Agent),
+  // calling App must match the Memory's App; Agent provenance is not a gate,
   // both revocation checks (Agent still installed, principal still an
   // AppMember) must pass, AND the user must hold an active subscription to
-  // the scoping Agent (license check, moved here from the old Step 1) —
+  // the calling Agent (cor:acl:010:02 owner delegation) —
   // same physician's-office boundary as personal class.
   if (
     ctx.actingForUserId != null &&
     ctx.actingForUserId === memory.userId &&
     ctx.callingAppId !== null &&
     ctx.callingAppId === memory.appId &&
-    ctx.callingAgentId != null &&
-    ctx.callingAgentId === memory.userMemoryOfAgentId
+    ctx.callingAgentId != null
   ) {
     const [appAgent, appMember, sub] = await Promise.all([
       deps.getAppAgent(ctx.callingAppId, ctx.callingAgentId),
       deps.getAppMember(memory.appId, memory.userId),
-      deps.getAgentSubscription(memory.userId, memory.userMemoryOfAgentId),
+      deps.getAgentSubscription(memory.userId, ctx.callingAgentId),
     ]);
     if (sub === null || !isLifecycleActive(sub)) {
       return { allowed: false, reason: 'no-subscription' };

@@ -1,5 +1,5 @@
 /**
- * @hadron-memory/access-control — Hadron's authorization core.
+ * @amalit/access-control — Hadron's authorization core.
  *
  * Pure, isomorphic decision logic over caller-supplied inputs: no database,
  * no Node built-ins, no I/O. hadron-server wires these evaluators to its

@@ -292,8 +292,8 @@ describe('resolveMemoryAuthorization', () => {
     expect(result).toEqual({ allowed: false, reason: 'no-share' });
   });
 
-  // 11. Personal — implicit fails when calling-context Agent mismatches.
-  it('denies implicit Agent-write when callingAgentId does not match the Memory Agent', async () => {
+  // 11. Personal — a second installed Agent needs its own active license.
+  it('denies implicit Agent-write when only the provenance Agent is licensed', async () => {
     const s = stateWithAliceSub();
     s.appAgents.add('app-juno-mm:juno');
     s.appAgents.add('app-juno-mm:tickfinder');
@@ -304,11 +304,11 @@ describe('resolveMemoryAuthorization', () => {
       ctx({
         callerUserId: 'app-backend',
         callingAppId: 'app-juno-mm',
-        callingAgentId: 'tickfinder', // mismatched
+        callingAgentId: 'tickfinder', // installed but unlicensed
         actingForUserId: 'alice',
       }),
     );
-    expect(result).toEqual({ allowed: false, reason: 'no-share' });
+    expect(result).toEqual({ allowed: false, reason: 'no-subscription' });
   });
 
   // 12. Personal — cross-user MemoryShare reader.
@@ -542,5 +542,277 @@ describe('resolveMemoryAuthorization', () => {
     // u3 owner
     expect(await run(s, groupMemory(), ctx({ callerUserId: 'u3' }), 'read')).toEqual({ allowed: true });
     expect(await run(s, groupMemory(), ctx({ callerUserId: 'u3' }), 'write')).toEqual({ allowed: true });
+  });
+});
+
+
+describe('App-member delegation', () => {
+  const delegate = () => ctx({ callingAppId: 'app-juno-mm', callingAgentId: 'second', actingForUserId: 'alice' });
+  function licensed() {
+    const s = emptyState();
+    s.appAgents.add('app-juno-mm:second');
+    s.appMembers.set('app-juno-mm:alice', { role: 'member' });
+    s.subscriptions.set('alice:second', ACTIVE_SUB);
+    return s;
+  }
+  for (const factory of [personalMemory, privateMemory]) {
+    for (const op of ['read', 'write'] as const) {
+      const label = `${factory().class} ${op}`;
+      it(`${label}: a second installed Agent uses its own subscription`, async () => {
+        expect(await run(licensed(), factory(), delegate(), op)).toEqual({ allowed: true });
+      });
+      it(`${label}: provenance does not require an old Agent subscription`, async () => {
+        expect(await run(licensed(), factory({ userMemoryOfAgentId: null }), delegate(), op)).toEqual({ allowed: true });
+      });
+      it(`${label}: another App cannot delegate owner access`, async () => {
+        const s = licensed();
+        s.appAgents.add('other-app:second');
+        s.appMembers.set('other-app:alice', { role: 'member' });
+        expect((await run(s, factory(), { ...delegate(), callingAppId: 'other-app' }, op)).allowed).toBe(false);
+      });
+      it(`${label}: missing install and missing membership both refuse`, async () => {
+        const s = licensed();
+        s.appAgents.clear();
+        expect((await run(s, factory(), delegate(), op)).allowed).toBe(false);
+        s.appAgents.add('app-juno-mm:second');
+        s.appMembers.clear();
+        expect((await run(s, factory(), delegate(), op)).allowed).toBe(false);
+      });
+      it(`${label}: the calling Agent license must remain active`, async () => {
+        for (const sub of [null, { ...ACTIVE_SUB, revokedAt: PAST }, { ...ACTIVE_SUB, expiresAt: PAST }]) {
+          const s = licensed();
+          s.subscriptions.set('alice:juno', ACTIVE_SUB);
+          if (sub) s.subscriptions.set('alice:second', sub);
+          else s.subscriptions.delete('alice:second');
+          expect(await run(s, factory(), delegate(), op)).toEqual({ allowed: false, reason: 'no-subscription' });
+        }
+      });
+      it(`${label}: free-standing ownership still grants only direct-owner access`, async () => {
+        const mem = factory({ appId: null, userMemoryOfAgentId: null });
+        expect((await run(licensed(), mem, delegate(), op)).allowed).toBe(false);
+        expect(await run(emptyState(), mem, ctx(), op)).toEqual({ allowed: true });
+      });
+    }
+  }
+  it('licenses a cross-user personal share on the calling Agent, and never shares private', async () => {
+    const s = licensed();
+    s.memoryShares.set('mem-personal-1:bob', { role: 'writer' });
+    s.subscriptions.set('bob:juno', ACTIVE_SUB);
+    const c = ctx({ callerUserId: 'bob', actingForUserId: 'bob', callingAppId: 'app-juno-mm', callingAgentId: 'second' });
+    expect(await run(s, personalMemory(), c, 'write')).toEqual({ allowed: false, reason: 'no-subscription' });
+    s.subscriptions.set('bob:second', ACTIVE_SUB);
+    expect(await run(s, personalMemory(), c, 'write')).toEqual({ allowed: true });
+    expect((await run(s, privateMemory(), c, 'write')).allowed).toBe(false);
+  });
+});
+
+describe('App-member delegation: refusal reasons and guards', () => {
+  const delegate = (over: Partial<AuthContext> = {}) =>
+    ctx({ callingAppId: 'app-juno-mm', callingAgentId: 'second', actingForUserId: 'alice', ...over });
+  function licensed() {
+    const s = emptyState();
+    s.appAgents.add('app-juno-mm:second');
+    s.appMembers.set('app-juno-mm:alice', { role: 'member' });
+    s.subscriptions.set('alice:second', ACTIVE_SUB);
+    return s;
+  }
+  // Every dependency call is recorded so a pin can say which ids were asked.
+  function recording(s: FakeState) {
+    const calls: unknown[][] = [];
+    const deps = makeDeps(s);
+    const wrapped: AuthDeps = {
+      ...deps,
+      getAgentSubscription: (u, a) => (calls.push(['subscription', u, a]), deps.getAgentSubscription(u, a)),
+      getAppAgent: (p, a) => (calls.push(['appAgent', p, a]), deps.getAppAgent(p, a)),
+      getAppMember: (p, u) => (calls.push(['appMember', p, u]), deps.getAppMember(p, u)),
+    };
+    return { deps: wrapped, calls };
+  }
+  const cases = [
+    { factory: personalMemory, refusal: 'no-share' },
+    { factory: privateMemory, refusal: 'class-not-shareable' },
+  ] as const;
+
+  for (const { factory, refusal } of cases) {
+    for (const op of ['read', 'write'] as const) {
+      const label = `${factory().class} ${op}`;
+
+      it(`${label}: the same Agent from another App is refused`, async () => {
+        const s = licensed();
+        s.appAgents.add('other-app:second');
+        s.appMembers.set('other-app:alice', { role: 'member' });
+        const other = delegate({ callingAppId: 'other-app' });
+        // A personal memory falls through to the share path, which asks for the
+        // creating Agent's license first. A private memory has no share path.
+        expect(await run(s, factory(), other, op)).toEqual({
+          allowed: false,
+          reason: factory().class === 'personal' ? 'no-subscription' : refusal,
+        });
+        s.subscriptions.set('alice:juno', ACTIVE_SUB);
+        expect(await run(s, factory(), other, op)).toEqual({ allowed: false, reason: refusal });
+      });
+
+      it(`${label}: an Agent not installed is refused as ${refusal}`, async () => {
+        const s = licensed();
+        s.appAgents.clear();
+        expect(await run(s, factory(), delegate(), op)).toEqual({ allowed: false, reason: refusal });
+      });
+
+      it(`${label}: a user who is no longer a member is refused as ${refusal}`, async () => {
+        const s = licensed();
+        s.appMembers.clear();
+        expect(await run(s, factory(), delegate(), op)).toEqual({ allowed: false, reason: refusal });
+      });
+
+      for (const callingAgentId of [null, undefined]) {
+        it(`${label}: no calling Agent (${callingAgentId}) is refused and no dependency is asked for it`, async () => {
+          const { deps, calls } = recording(licensed());
+          const result = await resolveMemoryAuthorization(deps, factory(), delegate({ callingAgentId }), op);
+          expect(result.allowed).toBe(false);
+          expect(calls.filter(([name]) => name === 'appAgent')).toEqual([]);
+          expect(calls.filter((c) => c.includes(null) || c.includes(undefined))).toEqual([]);
+        });
+      }
+    }
+  }
+
+  // A memory with no App and a call with no App must not match on null === null,
+  // even against stores that would answer for a null key.
+  for (const { factory, refusal } of cases) {
+    it(`${factory().class}: a memory with no App is not reached by a call with no App`, async () => {
+      const s = licensed();
+      s.appAgents.add('null:second');
+      s.appMembers.set('null:alice', { role: 'member' });
+      const { deps, calls } = recording(s);
+      const c = delegate({ callingAppId: null });
+      expect(await resolveMemoryAuthorization(deps, factory({ appId: null, userMemoryOfAgentId: null }), c, 'read'))
+        .toEqual({ allowed: false, reason: refusal });
+      expect(calls).toEqual([]);
+    });
+  }
+
+  it('personal: a headless run of an installed, licensed Agent is refused', async () => {
+    const c = delegate({ callerUserId: 'app-backend', actingForUserId: null });
+    expect((await run(licensed(), personalMemory(), c, 'read')).allowed).toBe(false);
+  });
+
+  // A headless run has no acting user (cor:agt:010:01).
+  for (const op of ['read', 'write'] as const) {
+    it(`private ${op}: a headless run of an installed, licensed Agent is refused`, async () => {
+      const c = delegate({ callerUserId: 'app-backend', actingForUserId: null });
+      expect(await run(licensed(), privateMemory(), c, op))
+        .toEqual({ allowed: false, reason: 'class-not-shareable' });
+    });
+  }
+});
+
+describe('cross-user share through a calling Agent', () => {
+  const grantee = (over: Partial<AuthContext> = {}) =>
+    ctx({ callerUserId: 'bob', callingAppId: 'app-juno-mm', callingAgentId: 'second', ...over });
+  function shared(role: 'reader' | 'writer' = 'writer') {
+    const s = emptyState();
+    s.appAgents.add('app-juno-mm:second');
+    s.subscriptions.set('bob:second', ACTIVE_SUB);
+    s.memoryShares.set('mem-personal-1:bob', { role });
+    return s;
+  }
+
+  for (const op of ['read', 'write'] as const) {
+    it(`${op}: the holder's subscription to the calling Agent licenses the share`, async () => {
+      expect(await run(shared(), personalMemory(), grantee(), op)).toEqual({ allowed: true });
+    });
+
+    it(`${op}: the same holds when an App backend acts for the holder`, async () => {
+      const c = grantee({ callerUserId: 'app-backend', actingForUserId: 'bob' });
+      expect(await run(shared(), personalMemory(), c, op)).toEqual({ allowed: true });
+    });
+
+    it(`${op}: a memory with no creating Agent is licensed the same way`, async () => {
+      const mem = personalMemory({ userMemoryOfAgentId: null });
+      expect(await run(shared(), mem, grantee(), op)).toEqual({ allowed: true });
+      const s = shared();
+      s.subscriptions.clear();
+      expect(await run(s, mem, grantee(), op)).toEqual({ allowed: false, reason: 'no-subscription' });
+    });
+
+    it(`${op}: the calling Agent license must be active; the creating Agent's does not stand in`, async () => {
+      for (const sub of [null, { ...ACTIVE_SUB, revokedAt: PAST }, { ...ACTIVE_SUB, expiresAt: PAST }]) {
+        const s = shared();
+        s.subscriptions.set('bob:juno', ACTIVE_SUB);
+        s.subscriptions.set('alice:second', ACTIVE_SUB); // the owner's license is not the holder's
+        if (sub) s.subscriptions.set('bob:second', sub);
+        else s.subscriptions.delete('bob:second');
+        expect(await run(s, personalMemory(), grantee(), op)).toEqual({ allowed: false, reason: 'no-subscription' });
+      }
+    });
+
+    it(`${op}: a calling Agent not installed in the memory's App is refused`, async () => {
+      const s = shared();
+      s.appAgents.clear();
+      s.appAgents.add('other-app:second');
+      expect(await run(s, personalMemory(), grantee(), op)).toEqual({ allowed: false, reason: 'no-share' });
+    });
+
+    it(`${op}: a call from another App, or from none, is refused`, async () => {
+      const s = shared();
+      s.appAgents.add('other-app:second');
+      for (const callingAppId of ['other-app', null]) {
+        expect(await run(s, personalMemory(), grantee({ callingAppId }), op))
+          .toEqual({ allowed: false, reason: 'no-share' });
+      }
+    });
+
+    it(`${op}: an eligible caller with no share is refused`, async () => {
+      const s = shared();
+      s.memoryShares.clear();
+      expect(await run(s, personalMemory(), grantee(), op)).toEqual({ allowed: false, reason: 'no-share' });
+    });
+  }
+
+  it('a reader share still does not permit write', async () => {
+    expect(await run(shared('reader'), personalMemory(), grantee(), 'write'))
+      .toEqual({ allowed: false, reason: 'insufficient-role' });
+  });
+
+  it('private stays unshareable for a licensed holder', async () => {
+    const s = shared();
+    s.memoryShares.set('mem-private-1:bob', { role: 'writer' });
+    expect(await run(s, privateMemory(), grantee(), 'read'))
+      .toEqual({ allowed: false, reason: 'class-not-shareable' });
+  });
+
+  // Open question, not decided here: must a share holder also be an AppMember of
+  // the memory's App? No membership requirement is added or dropped.
+  it('open question: a holder who is not an AppMember is admitted, and membership is not asked', async () => {
+    const deps = makeDeps(shared());
+    const asked: string[] = [];
+    const recording: AuthDeps = {
+      ...deps,
+      getAppMember: (appId, userId) => (asked.push(userId), deps.getAppMember(appId, userId)),
+    };
+    expect(await resolveMemoryAuthorization(recording, personalMemory(), grantee(), 'read')).toEqual({ allowed: true });
+    expect(asked).toEqual([]);
+  });
+
+  // Open question, not decided here: which subscription, if any, a share holder
+  // needs with no calling Agent. The creating Agent's is still asked.
+  for (const callingAgentId of [null, undefined]) {
+    it(`open question: with no calling Agent (${callingAgentId}) the creating Agent's license is still asked`, async () => {
+      const s = shared();
+      const c = grantee({ callingAgentId });
+      expect(await run(s, personalMemory(), c, 'read')).toEqual({ allowed: false, reason: 'no-subscription' });
+      s.subscriptions.set('bob:juno', ACTIVE_SUB);
+      expect(await run(s, personalMemory(), c, 'read')).toEqual({ allowed: true });
+    });
+  }
+
+  it('a memory with no App keeps the creating-Agent rule, calling Agent or not', async () => {
+    const s = shared();
+    s.appAgents.clear();
+    const c = grantee({ callingAppId: null });
+    expect(await run(s, personalMemory({ appId: null, userMemoryOfAgentId: null }), c, 'write'))
+      .toEqual({ allowed: true });
+    expect(await run(s, personalMemory({ appId: null }), c, 'write'))
+      .toEqual({ allowed: false, reason: 'no-subscription' });
   });
 });
